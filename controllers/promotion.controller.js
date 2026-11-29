@@ -13,6 +13,7 @@ const VALID_SERVICES = [
   "Wash & Iron",
   "Dry Clean",
   "Steam Iron",
+  "Regular Iron",
   "Commercial Laundry",
 ];
 const VALID_SCOPES = ["all", "categories", "items"];

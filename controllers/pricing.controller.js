@@ -6,6 +6,7 @@ const SERVICES = [
   "Wash & Iron",
   "Dry Clean",
   "Steam Iron",
+  "Regular Iron",
   "Commercial Laundry",
 ];
 

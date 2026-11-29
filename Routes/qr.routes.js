@@ -197,6 +197,7 @@ router.get("/resolve/:qrId", auth, async (req, res) => {
           "discount",
           "deliveryFee",
           "handlingFee",
+          "customSlotFee",
           "status",
           "pickup",
           "address",
@@ -274,6 +275,7 @@ router.get("/resolve/:qrId", auth, async (req, res) => {
           discount: order.discount,
           deliveryFee: order.deliveryFee,
           handlingFee: order.handlingFee,
+          customSlotFee: order.customSlotFee || 0,
         },
 
         pickup: order.pickup,

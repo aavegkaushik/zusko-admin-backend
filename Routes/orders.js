@@ -195,6 +195,7 @@ emitToVendor(order.vendorId, "new_order", {
     discount: order.discount,
     deliveryFee: order.deliveryFee,
     handlingFee: order.handlingFee,
+    customSlotFee: order.customSlotFee || 0,
 
     pickup: order.pickup,
     address: order.address,

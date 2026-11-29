@@ -78,6 +78,7 @@ const promotionSchema = new mongoose.Schema(
             "Wash & Iron",
             "Dry Clean",
             "Steam Iron",
+            "Regular Iron",
             "Commercial Laundry",
           ],
         },

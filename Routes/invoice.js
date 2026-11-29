@@ -375,6 +375,7 @@ async function drawSummarySection(doc, order, y) {
     ...(order.discount > 0 ? [["Coupon Discount", `- ${money(order.discount)}`]] : []),
     ["Delivery Fee", money(order.deliveryFee || 0)],
     ["Handling Fee", money(order.handlingFee || 0)],
+    ...(order.customSlotFee > 0 ? [["Custom Pickup Slot", money(order.customSlotFee)]] : []),
     ["GST", "INR 0.00"],
   ];
 

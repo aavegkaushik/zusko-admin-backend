@@ -218,6 +218,11 @@ const OrderSchema = new Schema(
       default: 0,
     },
 
+    customSlotFee: {
+      type: Number,
+      default: 0,
+    },
+
     // ========================================
     // PAYMENT
     // ========================================
@@ -293,6 +298,14 @@ const OrderSchema = new Schema(
     pickup: {
       date: String,
       time: String,
+      isCustomSlot: {
+        type: Boolean,
+        default: false,
+      },
+      customTime: {
+        type: String,
+        default: "",
+      },
     },
 
     // ========================================
