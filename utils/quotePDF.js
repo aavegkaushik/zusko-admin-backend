@@ -2,7 +2,7 @@ import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+import { getModuleDir } from "./runtime.js";
 
 /* ------------------------------------------------------------------ */
 /* Design tokens - Bluish Green → Yellow                              */
@@ -39,8 +39,7 @@ const PAGE = {
 
 const CONTENT_WIDTH = PAGE.width - PAGE.margin * 2;
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirname = getModuleDir(import.meta.url);
 
 const LOGO_PATH = path.join(__dirname, "../public/image/fullLogo.png");
 

@@ -8,6 +8,7 @@ import Rider from "./Models/Rider.js";
 import RiderOrderTask from "./Models/RiderOrderTask.js";
 import Vendor from "./Models/Vendor.js";
 import User from "./Models/User.model.js";
+import { isCloudflareWorker } from "./utils/runtime.js";
 
 let io = null;
 
@@ -16,7 +17,9 @@ let io = null;
  * while supporting authenticated Rider, Admin Operations, and Task rooms.
  */
 export function initSocket(server) {
+  const inWorker = isCloudflareWorker();
   io = new Server(server, {
+    ...(inWorker ? { transports: ["polling"], allowUpgrades: false } : {}),
     cors: {
       origin: [
         "http://localhost:5173",

@@ -1,5 +1,12 @@
 import dotenv from 'dotenv'
-dotenv.config({ override: true })
+import {
+  isCloudflareWorker,
+  getUploadsBaseDir,
+} from "./utils/runtime.js";
+
+if (!isCloudflareWorker()) {
+  dotenv.config({ override: true });
+}
 import qrRoutes from "./Routes/qr.routes.js";
 import express from 'express'
 import cors from 'cors'
@@ -33,19 +40,22 @@ import { metricsMiddleware, getPerformanceReport } from "./services/metrics.serv
 // import paymentWebhookRoutes from "./Routes/payment.webhook.js";
 // --- Config (from env) ---
 
-dotenv.config();
-
-if (!process.env.MONGO_URI) {
-  console.error('ERROR: MONGODB_URI is not set in environment')
-  process.exit(1)
+if (!isCloudflareWorker()) {
+  dotenv.config();
 }
 
 // --- Express app ---
 const app = express()
 
+app.set(
+  "trust proxy",
+  isCloudflareWorker() ? 1 : process.env.TRUST_PROXY || "loopback"
+);
+
 // basic security + dev helpers
 app.use(
   helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
@@ -69,17 +79,27 @@ app.use(
     },
   })
 );
-const allowedOrigins = [
+const baseAllowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
   "http://localhost:5175",
   "https://zusko.in",
   "https://www.zusko.in",
   "https://rider.zusko.in",
+  "https://zusko-rider.pages.dev",
   "https://admin.zusko.in",
   "https://business.zusko.in",
-  "https://adminzusko.vercel.app"
+  "https://adminzusko.vercel.app",
+  "https://zusko-admin-api.zusko.workers.dev",
 ];
+
+function getAllowedOrigins() {
+  const extra = String(process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  return Array.from(new Set([...baseAllowedOrigins, ...extra]));
+}
 
 app.use(
   cors({
@@ -89,7 +109,8 @@ app.use(
         return callback(null, true);
       }
 
-      if (allowedOrigins.includes(origin)) {
+      const normalized = String(origin).trim().replace(/\/+$/, "");
+      if (getAllowedOrigins().includes(normalized)) {
         return callback(null, true);
       }
 
@@ -106,8 +127,10 @@ app.use(
   })
 );
 
-// High-performance gzip response compression for payloads > 1KB
-app.use(compression());
+// High-performance gzip response compression in Node (Cloudflare edge compresses Workers responses)
+if (!isCloudflareWorker()) {
+  app.use(compression());
+}
 
 // Latency & performance tracking middleware
 app.use(metricsMiddleware);
@@ -124,7 +147,9 @@ app.use(
   })
 );
 app.use(express.urlencoded({ extended: true }))
-if (process.env.NODE_ENV === 'development') app.use(morgan('dev'))
+if (!isCloudflareWorker() && process.env.NODE_ENV === 'development') {
+  app.use(morgan('dev'))
+}
 
 // rate limiter: basic protection for APIs
 const apiLimiter = rateLimit({
@@ -134,7 +159,7 @@ const apiLimiter = rateLimit({
   legacyHeaders: false,
 })
 app.use('/api', apiLimiter)
-app.use("/uploads", express.static("uploads"));
+app.use("/uploads", express.static(getUploadsBaseDir()));
 
 // --- Health check ---
 app.get('/healthz', (req, res) => {
@@ -201,17 +226,35 @@ app.use((err, req, res, next) => {
 })
 
 // --- MongoDB connection with retry/backoff ---
-async function connectWithRetry(uri, retries = 5, delay = 2000) {
+async function connectWithRetry(uri = process.env.MONGO_URI, retries = 5, delay = 2000) {
+  const targetUri = (uri || process.env.MONGO_URI || "").trim();
+  if (!targetUri) {
+    const err = new Error("MONGO_URI is not set in environment");
+    console.error("ERROR:", err.message);
+    if (!isCloudflareWorker()) {
+      process.exit(1);
+    }
+    throw err;
+  }
+
+  if (mongoose.connection.readyState === 1) {
+    return mongoose.connection;
+  }
+
+  const inWorker = isCloudflareWorker();
+  const maxPool = Number(process.env.MONGO_MAX_POOL_SIZE) || (inWorker ? 5 : 50);
+  const minPool = Number(process.env.MONGO_MIN_POOL_SIZE) || (inWorker ? 1 : 10);
+
   for (let i = 0; i < retries; i++) {
     try {
-      await mongoose.connect(process.env.MONGO_URI, {
-        maxPoolSize: 50,
-        minPoolSize: 10,
-        socketTimeoutMS: 45000,
-        serverSelectionTimeoutMS: 5000,
+      await mongoose.connect(targetUri, {
+        maxPoolSize: maxPool,
+        minPoolSize: minPool,
+        socketTimeoutMS: inWorker ? 30000 : 45000,
+        serverSelectionTimeoutMS: inWorker ? 8000 : 5000,
       })
-      console.log("MongoDB connected with optimized connection pooling (maxPool: 50)")
-      return
+      console.log(`MongoDB connected with optimized connection pooling (maxPool: ${maxPool})`)
+      return mongoose.connection;
     } catch (err) {
       console.error(`Mongo connection attempt ${i + 1} failed:`, err.message)
       if (i < retries - 1) {
@@ -220,8 +263,11 @@ async function connectWithRetry(uri, retries = 5, delay = 2000) {
         await new Promise((r) => setTimeout(r, delay))
         delay *= 2
       } else {
-        console.error('Could not connect to MongoDB. Exiting.')
-        process.exit(1)
+        console.error('Could not connect to MongoDB.')
+        if (!inWorker) {
+          process.exit(1)
+        }
+        throw err;
       }
     }
   }
@@ -271,7 +317,12 @@ async function start() {
   process.on('SIGTERM', () => shutdown('SIGTERM'))
 }
 
-start().catch((err) => {
-  console.error('Failed to start server', err)
-  process.exit(1)
-})
+if (!isCloudflareWorker() && process.env.DISABLE_AUTO_START !== "true") {
+  start().catch((err) => {
+    console.error('Failed to start server', err)
+    process.exit(1)
+  })
+}
+
+export { app, connectWithRetry, initRedis, initSocket };
+export default app;

@@ -1,9 +1,10 @@
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+import { getUploadsBaseDir } from "../utils/runtime.js";
 
 const getUploadDir = () => {
-  const dir = path.resolve(process.cwd(), "uploads", "avatars");
+  const dir = path.join(getUploadsBaseDir(), "avatars");
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }

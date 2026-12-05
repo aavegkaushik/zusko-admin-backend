@@ -9,14 +9,14 @@ import { generateQuoteNumber } from "../utils/quoteNumber.js";
 import { generateQuotePDF as buildQuotePDF } from "../utils/quotePDF.js"
 import { sendQuoteEmail as sendQuoteEmailUtil } from "../utils/quoteMail.js"
 
-import { fileURLToPath } from "url";
+import { getUploadsBaseDir } from "../utils/runtime.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const UPLOAD_DIR = path.join(__dirname, "../uploads/quotes");
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+function getQuotesUploadDir() {
+  const dir = path.join(getUploadsBaseDir(), "quotes");
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
 }
 
 /* ------------------------------------------------------------------ */
@@ -88,7 +88,7 @@ function computeTotals({ services, discount, gst, pickupCharge, additionalCharge
 /** Writes a PDF buffer to disk and returns the public-facing URL. */
 function persistPdf(quoteNumber, buffer) {
   const filename = `${quoteNumber}.pdf`;
-  const filePath = path.join(UPLOAD_DIR, filename);
+  const filePath = path.join(getQuotesUploadDir(), filename);
   fs.writeFileSync(filePath, buffer);
   return `/uploads/quotes/${filename}`;
 }
@@ -270,7 +270,11 @@ export const deleteQuote = async (req, res) => {
     }
 
     if (quote.pdfUrl) {
-      const filePath = path.join(__dirname, "..", quote.pdfUrl);
+      const filePath = path.join(
+        getUploadsBaseDir(),
+        "quotes",
+        path.basename(quote.pdfUrl)
+      );
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     }
 
