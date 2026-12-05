@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import Razorpay from "razorpay";
 import Order from "../Models/Order.js";
+import { reconcileRiderRazorpayWebhook } from "../services/riderPaymentService.js";
 
 /* =========================================================
    RAZORPAY INSTANCE
@@ -551,6 +552,41 @@ export const razorpayWebhook = async (
     console.log(
       "======================================"
     );
+
+    /* =======================================================
+       RECONCILE RIDER UPI QR COLLECTIONS (CAPTURE/CLOSE/FAIL)
+    ======================================================= */
+
+    try {
+      const riderResult = await reconcileRiderRazorpayWebhook({
+        event,
+        eventId: req.headers["x-razorpay-event-id"] || "",
+      });
+
+      if (riderResult?.handledRiderCollection) {
+        if (riderResult.mismatch) {
+          return res.status(400).json({
+            success: false,
+            code: "PAYMENT_AMOUNT_MISMATCH",
+            message: riderResult.message,
+          });
+        }
+
+        return res.status(riderResult.status || 200).json({
+          success: true,
+          riderCollection: true,
+          duplicate: Boolean(riderResult.duplicate),
+          refundRequired: Boolean(riderResult.refundRequired),
+          message: "Rider QR webhook reconciled.",
+        });
+      }
+    } catch (riderHookErr) {
+      console.error("Rider QR webhook error:", riderHookErr);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to reconcile rider payment webhook.",
+      });
+    }
 
     /* =======================================================
        ONLY HANDLE PAYMENT CAPTURED

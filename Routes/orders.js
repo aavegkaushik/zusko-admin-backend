@@ -22,6 +22,8 @@ import {
   updateDeliveryStatus,
   removePickupPartner
 } from "../controllers/deliveryPartner.controller.js";
+import RiderOrderTask from "../Models/RiderOrderTask.js";
+import { cancelPendingRiderPaymentCollections } from "../services/riderPaymentService.js";
 const router = express.Router()
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id)
@@ -288,6 +290,25 @@ router.patch("/:id/status", auth, async (req, res) => {
     // }
 
     // apply update using findByIdAndUpdate to avoid triggering pre('save')
+    if (
+      ["picked-up", "in-progress", "ready-for-delivery", "out-for-delivery", "completed"].includes(
+        status
+      )
+    ) {
+      update.$set = update.$set || {};
+      const existingOrderSnap = await Order.findById(id)
+        .select("pickupInspection items")
+        .lean();
+      if (
+        Array.isArray(existingOrderSnap?.items) &&
+        existingOrderSnap.items.length > 0 &&
+        !["COMPLETED", "EXCEPTION_REVIEW"].includes(existingOrderSnap?.pickupInspection?.status) &&
+        !existingOrderSnap?.pickupInspection?.exceptionApproved
+      ) {
+        update.$set["pickupInspection.status"] = "INCOMPLETE";
+      }
+    }
+
     const updated = await Order.findByIdAndUpdate(
   id,
   update,
@@ -326,6 +347,33 @@ if (updated?.vendorId) {
       updated.orderId || updated._id
     } → ${updated.status}`
   );
+}
+
+if (status === "cancelled") {
+    try {
+      await RiderOrderTask.updateMany(
+        {
+          orderId: updated._id,
+          taskStatus: { $in: ["ASSIGNED", "ACCEPTED", "STARTED", "ARRIVED"] },
+        },
+        {
+          $set: {
+            taskStatus: "CANCELLED",
+            cancelledAt: new Date(),
+            failureReason: "Order cancelled",
+          },
+        }
+      );
+      await cancelPendingRiderPaymentCollections({
+        orderId: updated._id,
+        reason: "Order cancelled by admin/vendor",
+      });
+    } catch (riderCleanupErr) {
+      console.warn(
+        `Rider COP cleanup on cancelled order ${updated._id}:`,
+        riderCleanupErr.message
+      );
+    }
 }
 
 if (

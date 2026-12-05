@@ -298,11 +298,31 @@ const OrderSchema = new Schema(
     pickup: {
       date: String,
       time: String,
+      slotId: {
+        type: String,
+        default: "",
+      },
       isCustomSlot: {
         type: Boolean,
         default: false,
       },
       customTime: {
+        type: String,
+        default: "",
+      },
+    },
+
+    delivery: {
+      date: {
+        type: String,
+        default: "",
+        index: true,
+      },
+      time: {
+        type: String,
+        default: "",
+      },
+      slotId: {
         type: String,
         default: "",
       },
@@ -388,6 +408,24 @@ const OrderSchema = new Schema(
     acceptedAt: {
       type: Date,
       default: null,
+    },
+
+    pickupInspection: {
+      status: {
+        type: String,
+        enum: ["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "INCOMPLETE", "EXCEPTION_REVIEW"],
+        default: "NOT_STARTED",
+      },
+      totalGarments: { type: Number, default: 0 },
+      completedGarments: { type: Number, default: 0 },
+      totalPhotos: { type: Number, default: 0 },
+      customerConsentConfirmed: { type: Boolean, default: false },
+      customerConsentAt: { type: Date, default: null },
+      exceptionApproved: { type: Boolean, default: false },
+      exceptionReason: { type: String, default: "" },
+      exceptionApprovedBy: { type: Schema.Types.ObjectId, default: null },
+      exceptionApprovedAt: { type: Date, default: null },
+      lastUpdatedAt: { type: Date, default: null },
     },
 
     acceptedBy: {

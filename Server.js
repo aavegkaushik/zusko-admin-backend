@@ -25,6 +25,7 @@ import pricingRoutes from "./Routes/pricing.js";
 import couponRoutes from "./Routes/coupon.routes.js";
 import promotionRoutes from "./Routes/promotion.routes.js";
 import deliveryPartnerRoutes from "./Routes/deliveryPartner.routes.js";
+import adminRiderRoutes from "./Routes/adminRider.routes.js";
 import { initSocket } from "./socket.js";
 import { startOrderWatcher, stopOrderWatcher } from "./services/orderWatcher.js";
 import { initRedis, closeRedisConnection } from "./config/redis.js";
@@ -71,8 +72,10 @@ app.use(
 const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
+  "http://localhost:5175",
   "https://zusko.in",
   "https://www.zusko.in",
+  "https://rider.zusko.in",
   "https://admin.zusko.in",
   "https://business.zusko.in",
   "https://adminzusko.vercel.app"
@@ -97,6 +100,8 @@ app.use(
     allowedHeaders: [
       "Content-Type",
       "Authorization",
+      "X-CSRF-Token",
+      "Idempotency-Key",
     ],
   })
 );
@@ -168,6 +173,7 @@ app.use("/api/promotions", promotionRoutes);
 app.use("/promotions", promotionRoutes);
 app.use("/api/delivery-partners", deliveryPartnerRoutes);
 app.use("/delivery-partners", deliveryPartnerRoutes);
+app.use("/api/admin", adminRiderRoutes);
 
 app.use(
   "/api/business-leads",

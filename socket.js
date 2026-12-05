@@ -1,12 +1,19 @@
 // backend/socket.js
 
 import { Server } from "socket.io";
+import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
 import Order from "./Models/Order.js";
+import Rider from "./Models/Rider.js";
+import RiderOrderTask from "./Models/RiderOrderTask.js";
+import Vendor from "./Models/Vendor.js";
+import User from "./Models/User.model.js";
 
 let io = null;
 
 /**
- * Initialize Socket.IO
+ * Initialize Socket.IO preserving existing Vendor Dashboard behavior
+ * while supporting authenticated Rider, Admin Operations, and Task rooms.
  */
 export function initSocket(server) {
   io = new Server(server, {
@@ -14,8 +21,11 @@ export function initSocket(server) {
       origin: [
         "http://localhost:5173",
         "http://localhost:5174",
+        "http://localhost:5175",
+        "http://localhost:5176",
         "https://zusko.in",
         "https://www.zusko.in",
+        "https://rider.zusko.in",
         "https://admin.zusko.in",
         "https://business.zusko.in",
         "https://adminzusko.vercel.app",
@@ -25,29 +35,109 @@ export function initSocket(server) {
     },
   });
 
+  // Authenticate JWT if supplied during Socket handshake
+  io.use(async (socket, next) => {
+    const rawToken =
+      socket.handshake?.auth?.token ||
+      socket.handshake?.headers?.authorization ||
+      socket.handshake?.query?.token ||
+      "";
+    const token =
+      typeof rawToken === "string" && rawToken.startsWith("Bearer ")
+        ? rawToken.slice(7).trim()
+        : String(rawToken || "").trim();
+
+    if (!token) {
+      socket.data.principal = null;
+      return next();
+    }
+
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      if (decoded.tokenType === "rider_access" && decoded.role === "RIDER") {
+        const rider = await Rider.findById(decoded.id)
+          .select("riderId name isActive accountStatus emailVerified adminApproved tokenVersion")
+          .lean();
+        if (
+          rider &&
+          rider.isActive &&
+          rider.accountStatus === "ACTIVE" &&
+          rider.emailVerified &&
+          rider.adminApproved !== false &&
+          Number(rider.tokenVersion || 0) === Number(decoded.tokenVersion ?? -1)
+        ) {
+          socket.data.principal = {
+            type: "RIDER",
+            id: String(rider._id),
+            riderId: rider.riderId,
+            name: rider.name,
+          };
+          return next();
+        }
+        return next(new Error("AUTH_FORBIDDEN: Rider authentication invalid."));
+      }
+
+      if (decoded.id) {
+        const vendor = await Vendor.findById(decoded.id).select("name role isActive").lean();
+        if (vendor && vendor.isActive !== false) {
+          socket.data.principal = {
+            type: "ADMIN",
+            id: String(vendor._id),
+            role: String(vendor.role || "vendor").toUpperCase(),
+          };
+          return next();
+        }
+        const user = await User.findById(decoded.id).select("fullName role").lean();
+        if (user && String(user.role || "").toLowerCase() === "admin") {
+          socket.data.principal = {
+            type: "ADMIN",
+            id: String(user._id),
+            role: "ADMIN",
+          };
+          return next();
+        }
+      }
+      return next(new Error("AUTH_INVALID: Socket token rejected."));
+    } catch {
+      return next(new Error("AUTH_INVALID: Invalid socket token."));
+    }
+  });
+
   io.on("connection", (socket) => {
-    console.log("🔌 Dashboard connected:", socket.id);
+    console.log("🔌 Dashboard/Operations connected:", socket.id);
+
+    const principal = socket.data.principal;
+    if (principal?.type === "RIDER") {
+      socket.join(`rider:${principal.id}`);
+      if (principal.riderId) socket.join(`rider:code:${principal.riderId}`);
+    } else if (principal?.type === "ADMIN") {
+      socket.join("admin:operations");
+      socket.join("admin_dashboard");
+      socket.join("orders");
+    }
 
     /**
-     * Vendor/Admin joins dashboard rooms.
+     * Vendor/Admin joins dashboard rooms (preserves existing Admin Frontend compatibility).
      */
     socket.on("join_dashboard", async (payload = {}) => {
+      if (socket.data.principal?.type === "RIDER") {
+        return; // Riders cannot join admin dashboard room
+      }
+
       const { userId, role } = payload;
 
-      // 1. Join user-specific vendor room
       if (userId) {
         socket.join(`vendor:${userId}`);
       }
 
-      // 2. Join central admin & orders room
       socket.join("admin_dashboard");
+      socket.join("admin:operations");
       socket.join("orders");
 
       console.log(
         `📡 ${role || "operator"} connected to admin_dashboard (vendor:${userId || "central"})`
       );
 
-      // 3. Send current pending unaccepted orders to newly connected client
       try {
         const pendingOrders = await Order.find({ status: "pending" })
           .sort({ createdAt: -1 })
@@ -70,48 +160,67 @@ export function initSocket(server) {
       });
     });
 
+    socket.on("join:task", async (payload = {}, ack) => {
+      try {
+        if (!principal) {
+          if (typeof ack === "function") {
+            ack({ success: false, code: "AUTH_REQUIRED", message: "JWT required for task rooms." });
+          }
+          return;
+        }
+        const identifier = typeof payload === "string" ? payload : payload?.taskId;
+        const raw = String(identifier || "").trim();
+        const task = mongoose.isValidObjectId(raw)
+          ? await RiderOrderTask.findById(raw).select("_id taskId riderId").lean()
+          : await RiderOrderTask.findOne({ taskId: raw }).select("_id taskId riderId").lean();
+
+        if (!task) {
+          if (typeof ack === "function") ack({ success: false, message: "Task not found." });
+          return;
+        }
+
+        if (principal.type === "RIDER" && String(task.riderId) !== String(principal.id)) {
+          if (typeof ack === "function") ack({ success: false, message: "Forbidden task room." });
+          return;
+        }
+
+        socket.join(`task:${task._id}`);
+        if (task.taskId) socket.join(`task:code:${task.taskId}`);
+        if (typeof ack === "function") ack({ success: true });
+      } catch (err) {
+        if (typeof ack === "function") ack({ success: false, message: err.message });
+      }
+    });
+
     socket.on("disconnect", (reason) => {
-      console.log(
-        `🔌 Dashboard disconnected: ${socket.id}`,
-        reason
-      );
+      console.log(`🔌 Socket disconnected: ${socket.id}`, reason);
     });
   });
 
   return io;
 }
 
-/**
- * Get active Socket.IO instance
- */
 export function getIO() {
   if (!io) {
     throw new Error(
       "Socket.IO has not been initialized. Call initSocket(server) first."
     );
   }
-
   return io;
 }
 
-/**
- * Emit event to a specific vendor room and all dashboard admins.
- */
 export function emitToVendor(vendorId, event, data) {
   if (!io) {
     console.warn("Socket.IO is not initialized. Event skipped:", event);
     return;
   }
 
-  // 1. Emit to specific vendor room
   if (vendorId) {
     io.to(`vendor:${vendorId}`).emit(event, data);
   }
 
-  // 2. Broadcast to admin_dashboard room (all staff/store managers)
   io.to("admin_dashboard").emit(event, data);
 
-  // 3. Emit hyphenated/underscored variants for event interoperability
   if (event === "new_order") {
     io.to("admin_dashboard").emit("new-order", data);
     if (vendorId) io.to(`vendor:${vendorId}`).emit("new-order", data);
@@ -127,9 +236,6 @@ export function emitToVendor(vendorId, event, data) {
   }
 }
 
-/**
- * Emit event globally.
- */
 export function emitGlobal(event, data) {
   if (!io) {
     console.warn("Socket.IO is not initialized. Event skipped:", event);
@@ -146,5 +252,31 @@ export function emitGlobal(event, data) {
     io.emit("order-accepted", data);
   } else if (event === "order-accepted") {
     io.emit("order_accepted", data);
+  }
+}
+
+export function emitLogisticsEvent({
+  riderObjectId = null,
+  taskObjectId = null,
+  riderEvent = null,
+  adminEvent = null,
+  taskEvent = null,
+  payload = {},
+}) {
+  if (!io) return;
+  const enriched = {
+    ...payload,
+    emittedAt: payload.emittedAt || new Date().toISOString(),
+  };
+
+  if (riderObjectId && riderEvent) {
+    io.to(`rider:${String(riderObjectId)}`).emit(riderEvent, enriched);
+  }
+  if (adminEvent) {
+    io.to("admin:operations").emit(adminEvent, enriched);
+    io.to("admin_dashboard").emit(adminEvent, enriched);
+  }
+  if (taskObjectId && taskEvent) {
+    io.to(`task:${String(taskObjectId)}`).emit(taskEvent, enriched);
   }
 }
